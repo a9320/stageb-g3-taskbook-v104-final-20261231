@@ -1,0 +1,63 @@
+我已经重新读取了 v1.0.3 的 FINAL 正文、收尾落点对照、118 项机械检查和授权草案。先给一个重要的阶段性结论：
+P0-1 的三项收尾，在 FINAL §3.7 中已经形成闭环：addendum 自身 SHA 独立 sidecar、两个 sha256sum -c 的工作目录明确、最终报告在 MANIFEST 之前生成并纳入 ZIP。
+P0-3 将基线检查移到 S04-early，在时序上是合理的：S00 时 Engine masked/inactive，不能依赖 Docker CLI 查询镜像；只要 S04 启动 Engine 后、任何 pull/build 之前先完成基线和目标 tag 检查，就能阻止覆盖既有 tag。
+但我还发现一个需要交叉核对的地方：04 授权草案中的 S13 步骤摘要仍保留旧的“MANIFEST/ZIP 后生成最终报告”顺序。这与 v1.0.3 FINAL 的新顺序不一致。我正在确认是否还有其他执行摘要或脚本清单存在同类旧顺序；因此暂时不能直接签发。
+最终裁定：暂缓签发
+TASKBOOK FINAL ACCEPTED 暂缓
+这次两项核心设计基本修复到位，但我核对完整执行步骤后，发现 两处交叉引用尚未同步。它们不是要推倒架构，而是必须消除的执行文本冲突。
+1. P0-1：三项收尾通过
+检查项
+复核结果
+Addendum 自身 SHA
+通过。正文不包含自身 SHA，只写入独立 .sha256 sidecar；验收命令工作目录明确为 $EV/post-seal。
+冻结预算快照 SHA
+通过。明确 cd "$EV/08-budget" && sha256sum -c frozen-budget-snapshot.sha256。
+最终报告封存顺序
+FINAL §3.7、§6.5 第 7 步、§7.2 的顺序一致：报告 → 泄漏扫描 → MANIFEST → ZIP → ZIP 成员扫描 → zip-leak-check.json。报告被 MANIFEST 和 ZIP 覆盖，ZIP 外伴随件也已列明。
+这部分可以接受，不需要再修改设计。
+2. P0-3：S04-early 方案成立，但有一处旧引用
+S04-early 的位置我接受。
+S00 时 Engine masked/inactive，无法查询 Docker 镜像资源。将镜像基线采集和目标 tag 检查放在 S04 Engine 启动后、S05 pull 和 S06 build 之前，是合理的执行时序。
+我核实了 §6.4 和 §7.2 的 g3_engine_start.sh 描述：
+采集 docker images -a --digests --no-trunc；
+记录完整 Image ID、RepoDigests 和 Tag；
+发现 bench-pilot-flagcmd/web_flag:g3 已存在，立即阻断，不允许 S06 覆盖；
+S06 保存 built-image-id.txt；
+S12 删除前核对当前 tag 的 Image ID 与构建产物 ID，不一致或无法证明归属就不删除。
+这些核心保护措施是正确的。
+但 §7.2 的 S05 脚本描述还有一句旧版本遗留：
+第 356 行：“对比 S00 基线记录本次新增 vs 复用”。
+这与 v1.0.3 已经将镜像基线移至 S04 的安排冲突。必须改为：
+对比 S04-early 镜像基线记录本次新增 vs 复用。
+另外，§2.1、§6.4 和 §7.2 S04 描述中称基线采集是“首次 docker 操作”，但 S04 命令序列实际上先执行了 docker version / docker info。建议统一改成“首次 Docker 资源/镜像查询”，避免文字上的时序歧义。这是措辞精确性修订，不改变执行方案。
+3. 04 授权草案还有一处必须同步的旧顺序
+我直接检查了 04 的 S13 表格，发现它仍然写着：
+最终泄漏扫描 → MANIFEST → G3-evidence.zip → zip 成员扫描 → 最终报告
+这正是 v1.0.2 的旧顺序，与 v1.0.3 FINAL 已经接受的封存顺序相反。
+建议改成：
+封存前预算断言 → 生成最终报告（PENDING + 封存边界）→ 最终泄漏扫描（含报告）→ MANIFEST（覆盖报告）→ G3-evidence.zip（含报告）→ ZIP 成员解压扫描 → zip-leak-check.json。
+同时，04 的 S04 摘要可以明确补上“Engine 启动后立即采集真实镜像基线并检查目标 tag，已存在则阻断”，使授权范围摘要与 FINAL 的新时序一致。
+4. 最小修订清单
+我建议只出一个轻量修订包，不需要重新设计 v1.0.3：
+文件
+最小修改
+01 FINAL
+§7.2 S05 的“S00 基线”改为“S04-early 基线”；统一“首次 Docker 操作”的措辞
+02 落点对照
+补记 S05 基线引用修正
+03 机械检查
+增加 S05 必须引用 S04-early 基线的检查，以及授权草案 S13 顺序一致性检查
+04 授权草案
+更新 S13 顺序；补充 S04-early 目标 tag 阻断说明；重新绑定最终 FINAL 的字节数和 SHA-256
+机械检查目前的 118/118 PASS 我接受为机械一致性证据，但它没有发现上述两处交叉引用问题，因此不能代替这次人工复核。
+执行授权状态
+G3 EXECUTION NOT AUTHORIZED
+这一点没有任何变化：
+Docker Engine 启动：NOT AUTHORIZED
+镜像拉取、构建：NOT AUTHORIZED
+容器启动：NOT AUTHORIZED
+Flag Command 实际运行：NOT AUTHORIZED
+Agent / 真实模型运行：NOT AUTHORIZED
+04 可以作为未来用户授权确认的依据，但当前版本还不宜作为最终授权文本。 等修订版 FINAL 的 SHA、字节数与 04 完整绑定后，用户仍须单独明确回复授权语句。任务书冻结本身不构成执行授权。
+本轮没有执行任何 G3、Docker Engine、镜像、容器、Agent 或模型操作。
+这次确实已经非常接近最终冻结了。剩下的是把 S05 的基线引用和 04 的旧封存顺序清干净，避免任务书正文与实际授权摘要各说一套。ZCode 按上面四项做最小修订后，再提交给我复核即可。
